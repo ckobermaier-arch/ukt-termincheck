@@ -1,0 +1,46 @@
+name: Termin-Check Hautklinik Tübingen
+
+on:
+  schedule:
+    # Alle 10 Minuten (UTC). Für private Repos besser '*/30 * * * *' nutzen.
+    - cron: '*/10 * * * *'
+  # Ermöglicht einen manuellen Testlauf jederzeit über den Actions-Tab
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-appointment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Python einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Playwright und Chromium installieren
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: Portal prüfen
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python check_ukt_cloud.py
+
+      - name: Benachrichtigungs-Status speichern
+        run: |
+          if [ -n "$(git status --porcelain last_notified.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add last_notified.json
+            git commit -m "Update last notified appointment date"
+            git push
+          fi
