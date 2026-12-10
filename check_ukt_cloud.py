@@ -13,7 +13,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 PORTAL_URL = "https://termin.meinukt.de/portal-app/#/ha1/dynamic-home"
-CURRENT_APPOINTMENT = date(2027, 12, 16)
+CURRENT_APPOINTMENT = date(2027, 2, 16)
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "last_notified.json"
 LOG_FILE = BASE_DIR / "termin_check.log"
