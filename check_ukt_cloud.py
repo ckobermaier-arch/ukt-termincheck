@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
 from datetime import date, datetime
@@ -12,7 +13,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 PORTAL_URL = "https://termin.meinukt.de/portal-app/#/ha1/dynamic-home"
-CURRENT_APPOINTMENT = date(2027, 12, 16)
+CURRENT_APPOINTMENT = date(2027, 2, 16)
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "last_notified.json"
 LOG_FILE = BASE_DIR / "termin_check.log"
@@ -20,6 +21,21 @@ LOG_FILE = BASE_DIR / "termin_check.log"
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 HEADLESS = os.environ.get("HEADLESS", "true").lower() != "false"
+
+MONTH_MAP = {
+    "jan": 1, "januar": 1,
+    "feb": 2, "februar": 2,
+    "mär": 3, "mrz": 3, "märz": 3,
+    "apr": 4, "april": 4,
+    "mai": 5,
+    "jun": 6, "juni": 6,
+    "jul": 7, "juli": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "okt": 10, "oktober": 10,
+    "nov": 11, "november": 11,
+    "dez": 12, "dezember": 12,
+}
 
 
 def log(message: str) -> None:
@@ -66,13 +82,38 @@ def save_last_notified(date_iso: str) -> None:
     )
 
 
+def infer_upcoming_date(day: int, month: int, today: date) -> date | None:
+    for year in (today.year, today.year + 1):
+        try:
+            candidate = date(year, month, day)
+            if candidate >= today:
+                return candidate
+        except ValueError:
+            continue
+    return None
+
+
 def extract_dates(text: str, cutoff: date) -> tuple[list[date], date | None]:
     today = date.today()
-    matches = re.findall(r"\b(\d{1,2}\.\d{1,2}\.\d{4})\b", text)
     all_valid: list[date] = []
     earlier: list[date] = []
 
-    for raw in matches:
+    # Format 1: "19. Apr." / "5. Mai" (Standard im UKT-Portal)
+    month_pattern = re.compile(
+        r"\b(\d{1,2})\.\s*(Januar|Jan|Februar|Feb|März|Mär|Mrz|April|Apr|Mai|Juni|Jun|Juli|Jul|August|Aug|September|Sept|Sep|Oktober|Okt|November|Nov|Dezember|Dez)\.?(?=\s|$|[^a-zA-ZäöüÄÖÜ])",
+        re.IGNORECASE,
+    )
+    for day_str, month_str in month_pattern.findall(text):
+        month = MONTH_MAP.get(month_str.lower())
+        if month:
+            parsed = infer_upcoming_date(int(day_str), month, today)
+            if parsed:
+                all_valid.append(parsed)
+                if parsed < cutoff:
+                    earlier.append(parsed)
+
+    # Format 2: "19.04.2027" (Fallback)
+    for raw in re.findall(r"\b(\d{1,2}\.\d{1,2}\.\d{4})\b", text):
         try:
             parsed = datetime.strptime(raw, "%d.%m.%Y").date()
             if parsed >= today:
@@ -96,13 +137,23 @@ def check_portal() -> None:
         try:
             page.goto(PORTAL_URL, wait_until="networkidle", timeout=30000)
 
-            # Aufgezeichnete Klickstrecke
             page.get_by_role("radio", name="Allgemeine Ambulanz -").check()
             page.get_by_role("radio", name="Ich bestätige, dass ich den").check()
 
-            # Warten, bis Termine geladen sind
-            page.wait_for_timeout(3000)
+            # Bis zu 60 Sekunden warten, bis "Suche nach freien Terminen" verschwindet
+            page.wait_for_timeout(2000)
+            still_loading = True
+            for _ in range(60):
+                current_text = page.locator("body").inner_text()
+                if "Suche nach freien Terminen" not in current_text:
+                    still_loading = False
+                    break
+                time.sleep(1)
 
+            if still_loading:
+                log("WARNUNG: Suche nach freien Terminen war nach 60 Sekunden noch aktiv.")
+
+            page.wait_for_timeout(1000)
             visible_text = page.locator("body").inner_text()
             all_dates, earliest = extract_dates(visible_text, CURRENT_APPOINTMENT)
             formatted_all = [d.strftime("%d.%m.%Y") for d in all_dates]
