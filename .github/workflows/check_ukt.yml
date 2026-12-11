@@ -1,9 +1,6 @@
 name: Termin-Check Hautklinik Tübingen
 
 on:
-  schedule:
-    # Versetzte Minuten, um Lastspitzen zur vollen Zehnerminute zu reduzieren
-    - cron: '4,14,24,34,44,54 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -16,23 +13,25 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Python einrichten
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
-      - name: Playwright und Chromium installieren
+      - name: Playwright einrichten
         run: |
-          sudo grep -rl "packages.microsoft.com" /etc/apt/sources.list.d/ | xargs -r sudo rm -f
           pip install playwright
-          playwright install --with-deps chromium
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            playwright install chromium
+          fi
 
       - name: Portal prüfen
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BROWSER_CHANNEL: chrome
         run: python check_ukt_cloud.py
 
       - name: Benachrichtigungs-Status speichern
