@@ -2,9 +2,8 @@ name: Termin-Check Hautklinik Tübingen
 
 on:
   schedule:
-    # Alle 10 Minuten (UTC). Für private Repos besser '*/30 * * * *' nutzen.
-    - cron: '*/10 * * * *'
-  # Ermöglicht einen manuellen Testlauf jederzeit über den Actions-Tab
+    # Versetzte Minuten, um Lastspitzen zur vollen Zehnerminute zu reduzieren
+    - cron: '4,14,24,34,44,54 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -26,6 +25,7 @@ jobs:
 
       - name: Playwright und Chromium installieren
         run: |
+          sudo grep -rl "packages.microsoft.com" /etc/apt/sources.list.d/ | xargs -r sudo rm -f
           pip install playwright
           playwright install --with-deps chromium
 
