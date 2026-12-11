@@ -21,6 +21,7 @@ LOG_FILE = BASE_DIR / "termin_check.log"
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 HEADLESS = os.environ.get("HEADLESS", "true").lower() != "false"
+BROWSER_CHANNEL = os.environ.get("BROWSER_CHANNEL", "").strip() or None
 
 MONTH_MAP = {
     "jan": 1, "januar": 1,
@@ -98,7 +99,6 @@ def extract_dates(text: str, cutoff: date) -> tuple[list[date], date | None]:
     all_valid: list[date] = []
     earlier: list[date] = []
 
-    # Format 1: "19. Apr." / "5. Mai" (Standard im UKT-Portal)
     month_pattern = re.compile(
         r"\b(\d{1,2})\.\s*(Januar|Jan|Februar|Feb|März|Mär|Mrz|April|Apr|Mai|Juni|Jun|Juli|Jul|August|Aug|September|Sept|Sep|Oktober|Okt|November|Nov|Dezember|Dez)\.?(?=\s|$|[^a-zA-ZäöüÄÖÜ])",
         re.IGNORECASE,
@@ -112,7 +112,6 @@ def extract_dates(text: str, cutoff: date) -> tuple[list[date], date | None]:
                 if parsed < cutoff:
                     earlier.append(parsed)
 
-    # Format 2: "19.04.2027" (Fallback)
     for raw in re.findall(r"\b(\d{1,2}\.\d{1,2}\.\d{4})\b", text):
         try:
             parsed = datetime.strptime(raw, "%d.%m.%Y").date()
@@ -130,17 +129,21 @@ def extract_dates(text: str, cutoff: date) -> tuple[list[date], date | None]:
 
 def check_portal() -> None:
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=HEADLESS)
+        launch_kwargs: dict[str, object] = {"headless": HEADLESS}
+        if BROWSER_CHANNEL:
+            launch_kwargs["channel"] = BROWSER_CHANNEL
+
+        browser = p.chromium.launch(**launch_kwargs)
         context = browser.new_context(locale="de-DE")
+        context.set_default_timeout(30000)
         page = context.new_page()
 
         try:
-            page.goto(PORTAL_URL, wait_until="networkidle", timeout=30000)
+            page.goto(PORTAL_URL, wait_until="domcontentloaded", timeout=30000)
 
             page.get_by_role("radio", name="Allgemeine Ambulanz -").check()
             page.get_by_role("radio", name="Ich bestätige, dass ich den").check()
 
-            # Bis zu 60 Sekunden warten, bis "Suche nach freien Terminen" verschwindet
             page.wait_for_timeout(2000)
             still_loading = True
             for _ in range(60):
